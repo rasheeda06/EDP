@@ -1,0 +1,70 @@
+:root {
+  /* Brand Palette: Forest Green, Warm Cream, Harvest Orange */
+  --green-950: #0f291e;
+  --green-900: #163729;
+  --green-800: #1b4332; /* Primary Forest Green */
+  --green-700: #245741;
+  --green-600: #2d6a4f;
+  --green-500: #40916c;
+  --green-200: #b7e4c7;
+  --green-100: #d8f3dc;
+  --green-50: #eef7f1;
+
+  --cream-50: #fffdf9;
+  --cream-100: #faf6ee; /* Secondary Warm Cream */
+  --cream-200: #f2ead9;
+  --cream-300: #e5d9c0;
+
+  --orange-700: #b54d0c;
+  --orange-600: #c55b14;
+  --orange-500: #e06d1f; /* Accent Orange */
+  --orange-400: #ee893f;
+  --orange-100: #fdecd9;
+  --orange-50: #fff6ec;
+
+  /* Neutrals */
+  --ink-900: #19211d;
+  --ink-700: #334039;
+  --ink-500: #596660;
+  --ink-400: #7c8983;
+  --border: #e5decb;
+  --border-subtle: #eee8d9;
+  --surface: #ffffff;
+
+  /* Semantic */
+  --success: #1f7a4d;
+  --success-bg: #e7f6ee;
+  --warning: #b45309;
+  --warning-bg: #fef3c7;
+  --danger: #b42318;
+  --danger-bg: #fee4e2;
+  --info: #175cd3;
+  --info-bg: #e0ecff;
+
+  /* Typography */
+  --font-display: 'Fraunces', Georgia, serif;
+  --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+
+  /* Spacing & Radius */
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
+  --radius-full: 9999px;
+
+  /* Shadows */
+  --shadow-xs: 0 1px 2px rgba(27, 67, 50, 0.05);
+  --shadow-sm: 0 4px 12px rgba(27, 67, 50, 0.06);
+  --shadow-md: 0 10px 28px rgba(27, 67, 50, 0.09);
+  --shadow-lg: 0 20px 48px rgba(15, 41, 30, 0.14);
+
+  /* Layout */
+  --max-width: 1240px;
+  --nav-height: 76px;
+  --sidebar-width: 260px;
+
+  /* Transitions */
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --transition: 0.2s var(--ease);
+}

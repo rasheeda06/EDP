@@ -1,0 +1,333 @@
+"""Automated API tests covering SECOND SERVE's core workflows and security rules."""
+
+import sys
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(BACKEND_DIR))
+
+from app import create_app
+from config import TestConfig
+from database import db
+from models import Category, User
+from models.user import utcnow
+
+
+@pytest.fixture()
+def app():
+    app = create_app(TestConfig)
+    with app.app_context():
+        db.create_all()
+        # Seed minimal categories and one admin account
+        cat_bakery = Category(
+            name="Bakery & Pastries",
+            slug="bakery-pastries",
+            description="Fresh bakery items",
+            icon="croissant",
+        )
+        cat_meals = Category(
+            name="Meals & Thalis",
+            slug="meals-thalis",
+            description="Fresh meal boxes",
+            icon="utensils",
+        )
+        db.session.add_all([cat_bakery, cat_meals])
+
+        admin = User(
+            full_name="Test Admin",
+            email="admin@test.local",
+            role="admin",
+            is_active=True,
+        )
+        admin.set_password("AdminPass123")
+        db.session.add(admin)
+        db.session.commit()
+        yield app
+        db.session.remove()
+        db.drop_all()
+
+
+@pytest.fixture()
+def client(app):
+    return app.test_client()
+
+
+def _auth_header(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _register_customer(client, email="cust@test.local", password="Password123"):
+    resp = client.post(
+        "/api/auth/register",
+        json={
+            "role": "customer",
+            "full_name": "Test Customer",
+            "email": email,
+            "password": password,
+            "phone": "+91 98450 00001",
+        },
+    )
+    assert resp.status_code == 201, resp.get_json()
+    return resp.get_json()["token"], resp.get_json()["user"]
+
+
+def _register_restaurant(client, email="rest@test.local", name="Demo Bakery"):
+    resp = client.post(
+        "/api/auth/register",
+        json={
+            "role": "restaurant",
+            "full_name": "Owner Name",
+            "email": email,
+            "password": "Password123",
+            "phone": "+91 80 4000 1234",
+            "restaurant_name": name,
+            "restaurant_address": "123 MG Road, Bengaluru",
+            "restaurant_area": "MG Road",
+            "cuisine_type": "Bakery",
+        },
+    )
+    assert resp.status_code == 201, resp.get_json()
+    return resp.get_json()["token"], resp.get_json()["user"]
+
+
+def _login(client, email, password):
+    resp = client.post("/api/auth/login", json={"email": email, "password": password})
+    assert resp.status_code == 200, resp.get_json()
+    return resp.get_json()["token"]
+
+
+def _future_listing_payload(category_id=1, qty=5, orig=300, disc=120, name="Sourdough Box"):
+    now = utcnow()
+    return {
+        "name": name,
+        "description": "Fresh same-day surplus bakery box.",
+        "ingredients": "Wheat flour, water, yeast, butter, salt.",
+        "allergens": "Gluten, Dairy",
+        "storage_instructions": "Store airtight.",
+        "dietary_type": "veg",
+        "category_id": category_id,
+        "original_price": orig,
+        "discounted_price": disc,
+        "quantity_available": qty,
+        "unit_label": "box",
+        "estimated_weight_kg": 0.5,
+        "pickup_start": (now + timedelta(hours=1)).isoformat(),
+        "pickup_end": (now + timedelta(hours=6)).isoformat(),
+        "consume_by": (now + timedelta(hours=12)).isoformat(),
+    }
+
+
+def test_public_admin_registration_blocked(client):
+    resp = client.post(
+        "/api/auth/register",
+        json={
+            "role": "admin",
+            "full_name": "Sneaky",
+            "email": "sneaky@test.local",
+            "password": "Password123",
+        },
+    )
+    assert resp.status_code == 403
+
+
+def test_customer_and_restaurant_auth_and_profile(client):
+    c_tok, _ = _register_customer(client)
+    r_tok, r_user = _register_restaurant(client)
+    assert r_user["role"] == "restaurant"
+    assert r_user["restaurant"]["name"] == "Demo Bakery"
+
+    me = client.get("/api/auth/me", headers=_auth_header(c_tok))
+    assert me.status_code == 200
+    assert me.get_json()["user"]["role"] == "customer"
+
+    upd = client.put(
+        "/api/auth/profile",
+        headers=_auth_header(c_tok),
+        json={"full_name": "Updated Customer", "address": "Indiranagar"},
+    )
+    assert upd.status_code == 200
+    assert upd.get_json()["user"]["full_name"] == "Updated Customer"
+
+    assert client.get("/api/admin/stats", headers=_auth_header(c_tok)).status_code == 403
+    assert client.get("/api/admin/stats", headers=_auth_header(r_tok)).status_code == 403
+
+    a_tok = _login(client, "admin@test.local", "AdminPass123")
+    admin_stats = client.get("/api/admin/stats", headers=_auth_header(a_tok))
+    assert admin_stats.status_code == 200
+    assert admin_stats.get_json()["total_customers"] == 1
+    assert admin_stats.get_json()["total_restaurants"] == 1
+
+
+def test_listing_crud_and_ownership_isolation(client):
+    r1_tok, _ = _register_restaurant(client, email="r1@test.local", name="Bakery One")
+    r2_tok, _ = _register_restaurant(client, email="r2@test.local", name="Bakery Two")
+
+    # Create
+    create_resp = client.post(
+        "/api/restaurant/listings",
+        headers=_auth_header(r1_tok),
+        json=_future_listing_payload(name="Croissant Duo"),
+    )
+    assert create_resp.status_code == 201
+    listing_id = create_resp.get_json()["listing"]["id"]
+
+    # Reject expired listing creation
+    now = utcnow()
+    bad_payload = _future_listing_payload(name="Old Bread")
+    bad_payload["pickup_start"] = (now - timedelta(hours=5)).isoformat()
+    bad_payload["pickup_end"] = (now - timedelta(hours=2)).isoformat()
+    bad_payload["consume_by"] = (now - timedelta(hours=1)).isoformat()
+    assert (
+        client.post(
+            "/api/restaurant/listings",
+            headers=_auth_header(r1_tok),
+            json=bad_payload,
+        ).status_code
+        == 400
+    )
+
+    # Restaurant 2 CANNOT view/edit/delete Restaurant 1's listing
+    assert (
+        client.get(f"/api/restaurant/listings/{listing_id}", headers=_auth_header(r2_tok)).status_code
+        == 403
+    )
+    assert (
+        client.put(
+            f"/api/restaurant/listings/{listing_id}",
+            headers=_auth_header(r2_tok),
+            json={"name": "Hacked"},
+        ).status_code
+        == 403
+    )
+    assert (
+        client.delete(f"/api/restaurant/listings/{listing_id}", headers=_auth_header(r2_tok)).status_code
+        == 403
+    )
+
+    # Restaurant 1 can edit, mark sold out, and delete
+    edit_resp = client.put(
+        f"/api/restaurant/listings/{listing_id}",
+        headers=_auth_header(r1_tok),
+        json={"name": "Croissant Trio", "discounted_price": 140},
+    )
+    assert edit_resp.status_code == 200
+    assert edit_resp.get_json()["listing"]["name"] == "Croissant Trio"
+
+    # Search works
+    browse = client.get("/api/foods?search=Croissant")
+    assert browse.status_code == 200
+    assert browse.get_json()["total"] == 1
+
+    sold_out = client.post(
+        f"/api/restaurant/listings/{listing_id}/sold-out",
+        headers=_auth_header(r1_tok),
+    )
+    assert sold_out.status_code == 200
+    assert sold_out.get_json()["listing"]["quantity_available"] == 0
+    assert client.get("/api/foods?search=Croissant").get_json()["total"] == 0
+
+    assert (
+        client.delete(f"/api/restaurant/listings/{listing_id}", headers=_auth_header(r1_tok)).status_code
+        == 200
+    )
+
+
+def test_order_lifecycle_quantity_idempotency_and_cancellation(client):
+    c_tok, _ = _register_customer(client)
+    r1_tok, _ = _register_restaurant(client, email="r1@test.local", name="Kitchen One")
+    r2_tok, _ = _register_restaurant(client, email="r2@test.local", name="Kitchen Two")
+
+    l_resp = client.post(
+        "/api/restaurant/listings",
+        headers=_auth_header(r1_tok),
+        json=_future_listing_payload(qty=3, orig=300, disc=100, name="Lunch Thali"),
+    )
+    listing_id = l_resp.get_json()["listing"]["id"]
+
+    # Prevent overselling
+    too_many = client.post(
+        "/api/orders",
+        headers=_auth_header(c_tok),
+        json={"items": [{"food_listing_id": listing_id, "quantity": 5}], "payment_method": "demo_upi"},
+    )
+    assert too_many.status_code == 409
+
+    # Valid order with idempotency key
+    order_resp = client.post(
+        "/api/orders",
+        headers=_auth_header(c_tok),
+        json={
+            "items": [{"food_listing_id": listing_id, "quantity": 2}],
+            "payment_method": "demo_upi",
+            "idempotency_key": "uniq-key-123",
+        },
+    )
+    assert order_resp.status_code == 201
+    order = order_resp.get_json()["primary_order"]
+    assert order["total_original_amount"] == 600.0
+    assert order["total_amount"] == 200.0
+    assert order["total_savings"] == 400.0
+
+    # Duplicate submit with same idempotency key returns same order without double-charging qty
+    dup_resp = client.post(
+        "/api/orders",
+        headers=_auth_header(c_tok),
+        json={
+            "items": [{"food_listing_id": listing_id, "quantity": 2}],
+            "payment_method": "demo_upi",
+            "idempotency_key": "uniq-key-123",
+        },
+    )
+    assert dup_resp.status_code == 200
+    assert dup_resp.get_json()["primary_order"]["id"] == order["id"]
+
+    detail = client.get(f"/api/foods/{listing_id}").get_json()["food"]
+    assert detail["quantity_available"] == 1
+
+    # Restaurant 2 cannot modify Restaurant 1's order
+    assert (
+        client.put(
+            f"/api/restaurant/orders/{order['id']}/status",
+            headers=_auth_header(r2_tok),
+            json={"status": "confirmed"},
+        ).status_code
+        == 403
+    )
+
+    # Cancel restores quantity
+    cancel = client.post(
+        f"/api/orders/{order['id']}/cancel",
+        headers=_auth_header(c_tok),
+        json={"reason": "Changed plans"},
+    )
+    assert cancel.status_code == 200
+    assert cancel.get_json()["order"]["status"] == "cancelled"
+    assert client.get(f"/api/foods/{listing_id}").get_json()["food"]["quantity_available"] == 3
+
+    # Place another order and run full restaurant fulfillment cycle
+    order2 = client.post(
+        "/api/orders",
+        headers=_auth_header(c_tok),
+        json={
+            "items": [{"food_listing_id": listing_id, "quantity": 1}],
+            "payment_method": "pay_at_pickup",
+        },
+    ).get_json()["primary_order"]
+
+    for next_status in ("confirmed", "ready_for_pickup", "completed"):
+        upd = client.put(
+            f"/api/restaurant/orders/{order2['id']}/status",
+            headers=_auth_header(r1_tok),
+            json={"status": next_status},
+        )
+        assert upd.status_code == 200
+        assert upd.get_json()["order"]["status"] == next_status
+
+    # Verify restaurant dashboard stats reflect completed order
+    stats = client.get("/api/restaurant/stats", headers=_auth_header(r1_tok)).get_json()
+    assert stats["completed_orders"] == 1
+    assert stats["total_revenue"] == 100.0
+    assert stats["food_saved_kg"] == 0.5
