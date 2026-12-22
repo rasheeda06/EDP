@@ -120,7 +120,7 @@ def list_own_listings():
 @restaurant_bp.get("/listings/<int:listing_id>")
 @restaurant_owner_required
 def get_own_listing(listing_id: int):
-    listing = FoodListing.query.get(listing_id)
+    listing = db.session.get(FoodListing, listing_id)
     if not listing:
         return jsonify({"error": "Listing not found."}), 404
     if listing.restaurant_id != g.current_restaurant.id:
@@ -154,7 +154,7 @@ def create_listing():
         category_id = int(data.get("category_id"))
     except (TypeError, ValueError):
         return jsonify({"error": "Please select a valid food category."}), 400
-    if not Category.query.get(category_id):
+    if not db.session.get(Category, category_id):
         return jsonify({"error": "Selected food category does not exist."}), 400
 
     original_price, err = parse_positive_float(data.get("original_price"), "Original price")
@@ -230,7 +230,7 @@ def create_listing():
 @restaurant_bp.put("/listings/<int:listing_id>")
 @restaurant_owner_required
 def update_listing(listing_id: int):
-    listing = FoodListing.query.get(listing_id)
+    listing = db.session.get(FoodListing, listing_id)
     if not listing:
         return jsonify({"error": "Listing not found."}), 404
     if listing.restaurant_id != g.current_restaurant.id:
@@ -274,7 +274,7 @@ def update_listing(listing_id: int):
             cat_id = int(data.get("category_id"))
         except (TypeError, ValueError):
             return jsonify({"error": "Invalid category ID."}), 400
-        if not Category.query.get(cat_id):
+        if not db.session.get(Category, cat_id):
             return jsonify({"error": "Category does not exist."}), 400
         listing.category_id = cat_id
 
@@ -366,7 +366,7 @@ def update_listing(listing_id: int):
 @restaurant_bp.post("/listings/<int:listing_id>/sold-out")
 @restaurant_owner_required
 def mark_sold_out(listing_id: int):
-    listing = FoodListing.query.get(listing_id)
+    listing = db.session.get(FoodListing, listing_id)
     if not listing:
         return jsonify({"error": "Listing not found."}), 404
     if listing.restaurant_id != g.current_restaurant.id:
@@ -380,7 +380,7 @@ def mark_sold_out(listing_id: int):
 @restaurant_bp.delete("/listings/<int:listing_id>")
 @restaurant_owner_required
 def delete_listing(listing_id: int):
-    listing = FoodListing.query.get(listing_id)
+    listing = db.session.get(FoodListing, listing_id)
     if not listing:
         return jsonify({"error": "Listing not found."}), 404
     if listing.restaurant_id != g.current_restaurant.id:
@@ -405,7 +405,7 @@ def list_restaurant_orders():
 @restaurant_bp.put("/orders/<int:order_id>/status")
 @restaurant_owner_required
 def change_order_status(order_id: int):
-    order = Order.query.get(order_id)
+    order = db.session.get(Order, order_id)
     if not order:
         return jsonify({"error": "Order not found."}), 404
     if order.restaurant_id != g.current_restaurant.id:

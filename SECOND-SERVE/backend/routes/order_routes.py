@@ -2,6 +2,7 @@
 
 from flask import Blueprint, g, jsonify, request
 
+from database import db
 from models import Order
 from services.order_service import cancel_order_by_customer, place_orders_transaction
 from utils.decorators import role_required
@@ -55,7 +56,7 @@ def list_my_orders():
 @order_bp.get("/<int:order_id>")
 @role_required("customer", "admin")
 def get_order_detail(order_id: int):
-    order = Order.query.get(order_id)
+    order = db.session.get(Order, order_id)
     if not order:
         return jsonify({"error": "Order not found."}), 404
     if g.current_user.role == "customer" and order.customer_id != g.current_user.id:
@@ -66,7 +67,7 @@ def get_order_detail(order_id: int):
 @order_bp.post("/<int:order_id>/cancel")
 @role_required("customer")
 def cancel_order(order_id: int):
-    order = Order.query.get(order_id)
+    order = db.session.get(Order, order_id)
     if not order:
         return jsonify({"error": "Order not found."}), 404
     if order.customer_id != g.current_user.id:

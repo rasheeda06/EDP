@@ -3,6 +3,7 @@
 from functools import wraps
 from flask import g, jsonify, request
 
+from database import db
 from models import User
 from services.auth_service import decode_access_token
 
@@ -31,7 +32,7 @@ def auth_required(fn):
             return jsonify({"error": err}), 401
 
         user_id = payload.get("sub")
-        user = User.query.get(int(user_id)) if user_id is not None else None
+        user = db.session.get(User, int(user_id)) if user_id is not None else None
         if not user:
             return jsonify({"error": "Account not found. Please log in again."}), 401
         if not user.is_active:

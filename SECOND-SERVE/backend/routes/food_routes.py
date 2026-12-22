@@ -3,6 +3,7 @@
 from flask import Blueprint, jsonify, request
 from sqlalchemy import or_
 
+from database import db
 from models import Category, FoodListing, Restaurant
 from models.user import utcnow
 
@@ -107,7 +108,7 @@ def list_areas():
 
 @food_bp.get("/<int:listing_id>")
 def get_food_detail(listing_id: int):
-    listing = FoodListing.query.get(listing_id)
+    listing = db.session.get(FoodListing, listing_id)
     if not listing:
         return jsonify({"error": "Food listing not found."}), 404
     return jsonify({"food": listing.to_dict()})

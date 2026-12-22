@@ -220,7 +220,7 @@ def _restore_order_inventory(order: Order) -> None:
     for item in order.items:
         if not item.food_listing_id:
             continue
-        listing = FoodListing.query.get(item.food_listing_id)
+        listing = db.session.get(FoodListing, item.food_listing_id)
         if not listing:
             continue
         listing.quantity_available += item.quantity

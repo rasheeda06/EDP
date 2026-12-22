@@ -42,7 +42,7 @@ def list_customers():
 @admin_bp.put("/users/<int:user_id>/status")
 @role_required("admin")
 def toggle_user_status(user_id: int):
-    user = User.query.get(user_id)
+    user = db.session.get(User, user_id)
     if not user:
         return jsonify({"error": "User not found."}), 404
     if user.role == "admin":
@@ -76,7 +76,7 @@ def list_restaurants():
 @admin_bp.put("/restaurants/<int:restaurant_id>")
 @role_required("admin")
 def update_restaurant(restaurant_id: int):
-    restaurant = Restaurant.query.get(restaurant_id)
+    restaurant = db.session.get(Restaurant, restaurant_id)
     if not restaurant:
         return jsonify({"error": "Restaurant not found."}), 404
     data = request.get_json(silent=True) or {}
@@ -110,7 +110,7 @@ def list_all_listings():
 @admin_bp.put("/listings/<int:listing_id>/status")
 @role_required("admin")
 def update_listing_status(listing_id: int):
-    listing = FoodListing.query.get(listing_id)
+    listing = db.session.get(FoodListing, listing_id)
     if not listing:
         return jsonify({"error": "Listing not found."}), 404
     data = request.get_json(silent=True) or {}
@@ -129,7 +129,7 @@ def update_listing_status(listing_id: int):
 @admin_bp.delete("/listings/<int:listing_id>")
 @role_required("admin")
 def delete_listing(listing_id: int):
-    listing = FoodListing.query.get(listing_id)
+    listing = db.session.get(FoodListing, listing_id)
     if not listing:
         return jsonify({"error": "Listing not found."}), 404
     db.session.delete(listing)
@@ -158,7 +158,7 @@ def list_contact_messages():
 @admin_bp.put("/messages/<int:msg_id>")
 @role_required("admin")
 def mark_message_reviewed(msg_id: int):
-    msg = ContactMessage.query.get(msg_id)
+    msg = db.session.get(ContactMessage, msg_id)
     if not msg:
         return jsonify({"error": "Message not found."}), 404
     msg.status = "reviewed"
