@@ -432,3 +432,55 @@ def test_security_headers_idempotency_prefix_contact_and_active_counts(app, clie
     cats_after = client.get("/api/categories").get_json()["categories"]
     bakery_after = next(c for c in cats_after if c["slug"] == "bakery-pastries")
     assert bakery_after["active_count"] == 0
+
+
+def test_bootstrap_initial_admin_safety(app, client, monkeypatch):
+    from app import _bootstrap_initial_admin
+    from database import db as _db
+    from models import User
+
+    with app.app_context():
+        # Fixture already has 1 admin; bootstrap must NOT create a second admin.
+        monkeypatch.setenv("BOOTSTRAP_ADMIN_EMAIL", "second-admin@test.local")
+        monkeypatch.setenv("BOOTSTRAP_ADMIN_PASSWORD", "StrongPass123")
+        _bootstrap_initial_admin()
+        assert User.query.filter_by(role="admin").count() == 1
+
+        # Remove existing admin and confirm bootstrap creates first admin once.
+        existing = User.query.filter_by(role="admin").first()
+        _db.session.delete(existing)
+        _db.session.commit()
+        assert User.query.filter_by(role="admin").count() == 0
+
+        # Non-admin email must NOT be escalated.
+        cust = User(full_name="Cust", email="cust-existing@test.local", role="customer", is_active=True)
+        cust.set_password("StrongPass123")
+        _db.session.add(cust)
+        _db.session.commit()
+        monkeypatch.setenv("BOOTSTRAP_ADMIN_EMAIL", "cust-existing@test.local")
+        _bootstrap_initial_admin()
+        assert User.query.filter_by(role="admin").count() == 0
+
+        # Valid new email creates the first admin safely.
+        monkeypatch.setenv("BOOTSTRAP_ADMIN_EMAIL", "first-admin@test.local")
+        monkeypatch.setenv("BOOTSTRAP_ADMIN_NAME", "First Admin")
+        _bootstrap_initial_admin()
+        admins = User.query.filter_by(role="admin").all()
+        assert len(admins) == 1
+        assert admins[0].email == "first-admin@test.local"
+        assert admins[0].check_password("StrongPass123")
+
+    # Verify admin login and all 6 admin dashboard sections
+    tok = _login(client, "first-admin@test.local", "StrongPass123")
+    headers = _auth_header(tok)
+    for ep, expected_key in [
+        ("/api/admin/stats", "total_customers"),
+        ("/api/admin/customers", "customers"),
+        ("/api/admin/restaurants", "restaurants"),
+        ("/api/admin/listings", "listings"),
+        ("/api/admin/orders", "orders"),
+        ("/api/admin/messages", "messages"),
+    ]:
+        r = client.get(ep, headers=headers)
+        assert r.status_code == 200, f"{ep} -> {r.status_code}"
+        assert expected_key in r.get_json()

@@ -1,5 +1,6 @@
 """Flask application factory for SECOND SERVE."""
 
+import os
 from flask import Flask, jsonify
 from flask_cors import CORS
 from werkzeug.exceptions import RequestEntityTooLarge
@@ -37,6 +38,51 @@ def _ensure_default_categories() -> None:
                 db.session.commit()
             except IntegrityError:
                 db.session.rollback()
+
+
+def _bootstrap_initial_admin() -> None:
+    """
+    Secure one-time admin bootstrap via environment variables.
+
+    Runs only when zero admin accounts exist in the database and both
+    BOOTSTRAP_ADMIN_EMAIL and BOOTSTRAP_ADMIN_PASSWORD are explicitly set.
+    Never logs credentials, never overwrites existing users, and never
+    escalates an existing customer/restaurant account.
+    """
+    email = os.environ.get("BOOTSTRAP_ADMIN_EMAIL", "").strip().lower()
+    password = os.environ.get("BOOTSTRAP_ADMIN_PASSWORD", "")
+    name = os.environ.get("BOOTSTRAP_ADMIN_NAME", "Platform Admin").strip() or "Platform Admin"
+    if not email or not password:
+        return
+
+    from sqlalchemy.exc import IntegrityError
+    from models import User
+    from utils.validators import is_valid_email, validate_password
+
+    if User.query.filter_by(role="admin").count() > 0:
+        return
+    if not is_valid_email(email):
+        return
+    if validate_password(password):
+        return
+    if User.query.filter_by(email=email).first():
+        return
+
+    admin = User(
+        full_name=name[:120],
+        email=email,
+        phone="",
+        address="Second Serve Admin",
+        role="admin",
+        is_active=True,
+        is_sample=False,
+    )
+    admin.set_password(password)
+    db.session.add(admin)
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
 
 
 def create_app(config_class=Config) -> Flask:
@@ -98,6 +144,7 @@ def create_app(config_class=Config) -> Flask:
         db.create_all()
         if not app.config.get("TESTING"):
             _ensure_default_categories()
+            _bootstrap_initial_admin()
 
     return app
 
