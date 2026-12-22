@@ -21,6 +21,15 @@ from utils.validators import (
 restaurant_bp = Blueprint("restaurant", __name__, url_prefix="/api/restaurant")
 
 
+def _sanitize_image_url(raw_url: str) -> str:
+    url = clean_str(raw_url, 300)
+    if not url:
+        return ""
+    if url.startswith("/api/uploads/") or url.startswith("https://") or url.startswith("http://"):
+        return url
+    return ""
+
+
 def _extract_listing_payload():
     """Accept either multipart/form-data (with optional image file) or JSON."""
     if request.content_type and "multipart/form-data" in request.content_type:
@@ -184,7 +193,7 @@ def create_listing():
     if consume_by < pickup_end:
         return jsonify({"error": "Consume-by deadline must be at or after the pickup end time."}), 400
 
-    image_url = clean_str(data.get("image_url"), 300)
+    image_url = _sanitize_image_url(data.get("image_url"))
     if image_file and image_file.filename:
         uploaded_url, upload_err = save_uploaded_image(image_file)
         if upload_err:
@@ -299,7 +308,12 @@ def update_listing(listing_id: int):
             listing.initial_quantity = qty
         if qty == 0:
             listing.status = "sold_out"
-        elif listing.status == "sold_out" and qty > 0:
+        elif (
+            listing.status == "sold_out"
+            and qty > 0
+            and listing.pickup_end > utcnow()
+            and listing.consume_by > utcnow()
+        ):
             listing.status = "active"
 
     p_start, p_end, c_by = listing.pickup_start, listing.pickup_end, listing.consume_by
@@ -340,8 +354,10 @@ def update_listing(listing_id: int):
         if upload_err:
             return jsonify({"error": upload_err}), 400
         listing.image_url = uploaded_url
-    elif "image_url" in data and clean_str(data.get("image_url"), 300):
-        listing.image_url = clean_str(data.get("image_url"), 300)
+    elif "image_url" in data:
+        sanitized = _sanitize_image_url(data.get("image_url"))
+        if sanitized:
+            listing.image_url = sanitized
 
     db.session.commit()
     return jsonify({"message": "Listing updated successfully.", "listing": listing.to_dict()})

@@ -331,3 +331,104 @@ def test_order_lifecycle_quantity_idempotency_and_cancellation(client):
     assert stats["completed_orders"] == 1
     assert stats["total_revenue"] == 100.0
     assert stats["food_saved_kg"] == 0.5
+
+
+def test_security_headers_idempotency_prefix_contact_and_active_counts(app, client):
+    # Security headers present
+    health = client.get("/api/health")
+    assert health.status_code == 200
+    assert health.headers.get("X-Content-Type-Options") == "nosniff"
+    assert health.headers.get("X-Frame-Options") == "DENY"
+
+    # Contact inquiry -> admin review
+    contact_resp = client.post(
+        "/api/contact",
+        json={
+            "name": "Priya Test",
+            "email": "priya@test.local",
+            "subject": "Partner inquiry",
+            "message": "We would like to join as a bakery partner.",
+        },
+    )
+    assert contact_resp.status_code == 201
+    msg_id = contact_resp.get_json()["inquiry"]["id"]
+    a_tok = _login(client, "admin@test.local", "AdminPass123")
+    msgs = client.get("/api/admin/messages", headers=_auth_header(a_tok)).get_json()["messages"]
+    assert any(m["id"] == msg_id for m in msgs)
+    reviewed = client.put(f"/api/admin/messages/{msg_id}", headers=_auth_header(a_tok))
+    assert reviewed.status_code == 200
+    assert reviewed.get_json()["inquiry"]["status"] == "reviewed"
+
+    # Image URL sanitization blocks javascript: URLs
+    r_tok, _ = _register_restaurant(client, email="rsec@test.local", name="Safe Bakery")
+    payload = _future_listing_payload(qty=4, name="Safe Croissant")
+    payload["image_url"] = "javascript:alert(1)"
+    created = client.post(
+        "/api/restaurant/listings", headers=_auth_header(r_tok), json=payload
+    )
+    assert created.status_code == 201
+    listing = created.get_json()["listing"]
+    assert listing["image_url"] == "/api/uploads/surprise_bag.jpg"
+
+    # Category active_count reflects only active unexpired listings
+    cats = client.get("/api/categories").get_json()["categories"]
+    bakery = next(c for c in cats if c["slug"] == "bakery-pastries")
+    assert bakery["active_count"] == 1
+
+    # Idempotency prefix isolation: key 'cart-1' must NOT collide with 'cart-10'
+    c_tok, _ = _register_customer(client, email="csec@test.local")
+    o1 = client.post(
+        "/api/orders",
+        headers=_auth_header(c_tok),
+        json={
+            "items": [{"food_listing_id": listing["id"], "quantity": 1}],
+            "payment_method": "demo_upi",
+            "idempotency_key": "cart-10",
+        },
+    )
+    assert o1.status_code == 201
+    o2 = client.post(
+        "/api/orders",
+        headers=_auth_header(c_tok),
+        json={
+            "items": [{"food_listing_id": listing["id"], "quantity": 1}],
+            "payment_method": "demo_upi",
+            "idempotency_key": "cart-1",
+        },
+    )
+    assert o2.status_code == 201
+    assert o1.get_json()["primary_order"]["id"] != o2.get_json()["primary_order"]["id"]
+
+    # Idempotency wildcard characters must NOT match unrelated orders
+    o3 = client.post(
+        "/api/orders",
+        headers=_auth_header(c_tok),
+        json={
+            "items": [{"food_listing_id": listing["id"], "quantity": 1}],
+            "payment_method": "demo_upi",
+            "idempotency_key": "%",
+        },
+    )
+    assert o3.status_code == 201
+    assert o3.get_json()["primary_order"]["id"] != o1.get_json()["primary_order"]["id"]
+
+    # Admin cannot reactivate an expired listing
+    past = utcnow()
+    from models import FoodListing
+    from database import db as _db
+    with app.app_context():
+        expired_listing = _db.session.get(FoodListing, listing["id"])
+        expired_listing.pickup_end = past - timedelta(hours=1)
+        expired_listing.consume_by = past - timedelta(minutes=30)
+        expired_listing.status = "paused"
+        _db.session.commit()
+    reactivate = client.put(
+        f"/api/admin/listings/{listing['id']}/status",
+        headers=_auth_header(a_tok),
+        json={"status": "active"},
+    )
+    assert reactivate.status_code == 400
+    # And category active_count drops to 0 now that listing is expired/paused
+    cats_after = client.get("/api/categories").get_json()["categories"]
+    bakery_after = next(c for c in cats_after if c["slug"] == "bakery-pastries")
+    assert bakery_after["active_count"] == 0

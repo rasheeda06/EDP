@@ -25,5 +25,19 @@ class Category(db.Model):
             "icon": self.icon or "utensils",
         }
         if include_count:
-            data["active_count"] = self.listings.filter_by(status="active").count()
+            from .food_listing import FoodListing
+            from .restaurant import Restaurant
+
+            now = utcnow()
+            data["active_count"] = (
+                self.listings.join(Restaurant, FoodListing.restaurant_id == Restaurant.id)
+                .filter(
+                    Restaurant.is_active.is_(True),
+                    FoodListing.status == "active",
+                    FoodListing.quantity_available > 0,
+                    FoodListing.pickup_end > now,
+                    FoodListing.consume_by > now,
+                )
+                .count()
+            )
         return data

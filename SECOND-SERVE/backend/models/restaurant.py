@@ -54,7 +54,15 @@ class Restaurant(db.Model):
             "updated_at": self.updated_at.isoformat() + "Z" if self.updated_at else None,
         }
         if include_stats:
-            data["active_listings_count"] = self.listings.filter_by(status="active").count()
+            from .food_listing import FoodListing
+
+            now = utcnow()
+            data["active_listings_count"] = self.listings.filter(
+                FoodListing.status == "active",
+                FoodListing.quantity_available > 0,
+                FoodListing.pickup_end > now,
+                FoodListing.consume_by > now,
+            ).count()
             data["total_listings_count"] = self.listings.count()
             data["total_orders_count"] = self.orders.count()
         return data

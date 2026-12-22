@@ -67,9 +67,9 @@ export function toDateTimeLocalValue(isoString) {
 export function resolveImageUrl(url) {
   if (!url) return '';
   if (url.startsWith('http://') || url.startsWith('https://')) return url;
-  const apiBase = import.meta.env.VITE_API_BASE_URL || '/api';
+  const apiBase = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/+$/, '');
   if (apiBase.startsWith('http')) {
-    const origin = apiBase.replace(/\/api\/?$/, '');
+    const origin = apiBase.replace(/\/api$/, '');
     return url.startsWith('/') ? `${origin}${url}` : `${origin}/${url}`;
   }
   return url;

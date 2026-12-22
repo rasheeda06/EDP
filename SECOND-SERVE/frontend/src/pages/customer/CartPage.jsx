@@ -29,11 +29,15 @@ export default function CartPage() {
   const [placing, setPlacing] = useState(false);
   const [error, setError] = useState('');
 
-  // Generate an idempotency key per cart session to prevent duplicate submits on double-click
+  // Generate an idempotency key per cart snapshot to prevent duplicate submits on double-click
+  const cartSignature = useMemo(
+    () => items.map((i) => `${i.food_listing_id}:${i.quantity}`).join('|'),
+    [items]
+  );
   const idempotencyKey = useMemo(
     () => `cart-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [items.length]
+    [cartSignature]
   );
 
   const restaurantGroups = useMemo(() => {

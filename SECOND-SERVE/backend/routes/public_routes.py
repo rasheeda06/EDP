@@ -74,9 +74,13 @@ def submit_contact():
 
 @public_bp.get("/uploads/<path:filename>")
 def serve_upload(filename):
-    upload_dir = Path(current_app.config["UPLOAD_FOLDER"]).resolve()
-    target = (upload_dir / filename).resolve()
-    # Prevent path traversal outside uploads folder.
-    if upload_dir not in target.parents or not target.is_file():
-        return jsonify({"error": "Image not found."}), 404
-    return send_from_directory(upload_dir, target.name)
+    candidate_dirs = [
+        Path(current_app.config["UPLOAD_FOLDER"]).resolve(),
+        Path(current_app.config.get("SEED_UPLOAD_FOLDER", current_app.config["UPLOAD_FOLDER"])).resolve(),
+    ]
+    for directory in candidate_dirs:
+        target = (directory / filename).resolve()
+        # Prevent path traversal outside allowed upload directories.
+        if directory in target.parents and target.is_file():
+            return send_from_directory(directory, target.name)
+    return jsonify({"error": "Image not found."}), 404

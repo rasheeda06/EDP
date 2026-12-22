@@ -1,6 +1,6 @@
 """Authentication and user profile endpoints."""
 
-from flask import Blueprint, g, jsonify, request
+from flask import Blueprint, current_app, g, jsonify, request
 
 from database import db
 from models import Restaurant, User
@@ -98,9 +98,10 @@ def register():
             ),
             201,
         )
-    except Exception as exc:
+    except Exception:
         db.session.rollback()
-        return jsonify({"error": f"Registration failed: {str(exc)}"}), 500
+        current_app.logger.exception("Registration failed")
+        return jsonify({"error": "Registration failed due to a server error. Please try again."}), 500
 
 
 @auth_bp.post("/login")

@@ -117,6 +117,8 @@ def update_listing_status(listing_id: int):
     new_status = clean_str(data.get("status"), 20).lower()
     if new_status not in ("active", "paused", "sold_out", "expired"):
         return jsonify({"error": "Invalid listing status."}), 400
+    if new_status == "active" and listing.is_expired:
+        return jsonify({"error": "Cannot resume a listing past its safe pickup deadline."}), 400
     listing.status = new_status
     if "is_featured" in data:
         listing.is_featured = parse_bool(data.get("is_featured"), listing.is_featured)

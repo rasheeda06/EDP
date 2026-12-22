@@ -6,7 +6,8 @@ from collections import defaultdict
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 
-from sqlalchemy import text
+from flask import current_app
+from sqlalchemy import case, or_, update
 
 from database import db
 from models import FoodListing, Order, OrderItem, User
@@ -81,7 +82,12 @@ def place_orders_transaction(
     if clean_key:
         existing = (
             Order.query.filter_by(customer_id=customer.id)
-            .filter(Order.idempotency_key.like(f"{clean_key}%"))
+            .filter(
+                or_(
+                    Order.idempotency_key == clean_key,
+                    Order.idempotency_key.startswith(f"{clean_key}:", autoescape=True),
+                )
+            )
             .order_by(Order.id.asc())
             .all()
         )
@@ -131,23 +137,23 @@ def place_orders_transaction(
 
             for listing, qty in group_items:
                 # Atomic conditional decrement prevents race conditions / overselling.
-                res = db.session.execute(
-                    text(
-                        """
-                        UPDATE food_listings
-                        SET quantity_available = quantity_available - :qty,
-                            status = CASE
-                                WHEN quantity_available - :qty <= 0 THEN 'sold_out'
-                                ELSE status
-                            END,
-                            updated_at = :now
-                        WHERE id = :listing_id
-                          AND status = 'active'
-                          AND quantity_available >= :qty
-                        """
-                    ),
-                    {"qty": qty, "listing_id": listing.id, "now": now},
+                stmt = (
+                    update(FoodListing)
+                    .where(
+                        FoodListing.id == listing.id,
+                        FoodListing.status == "active",
+                        FoodListing.quantity_available >= qty,
+                    )
+                    .values(
+                        quantity_available=FoodListing.quantity_available - qty,
+                        status=case(
+                            (FoodListing.quantity_available - qty <= 0, "sold_out"),
+                            else_=FoodListing.status,
+                        ),
+                        updated_at=now,
+                    )
                 )
+                res = db.session.execute(stmt)
                 if res.rowcount != 1:
                     db.session.rollback()
                     return (
@@ -202,9 +208,10 @@ def place_orders_transaction(
 
         db.session.commit()
         return created_orders, None, 201
-    except Exception as exc:
+    except Exception:
         db.session.rollback()
-        return None, f"Could not place order due to a server error: {str(exc)}", 500
+        current_app.logger.exception("Failed to place order")
+        return None, "Could not place order due to a server error. Please try again.", 500
 
 
 def _restore_order_inventory(order: Order) -> None:
@@ -240,9 +247,10 @@ def cancel_order_by_customer(
         _restore_order_inventory(order)
         db.session.commit()
         return order, None, 200
-    except Exception as exc:
+    except Exception:
         db.session.rollback()
-        return None, f"Failed to cancel order: {str(exc)}", 500
+        current_app.logger.exception("Failed to cancel order")
+        return None, "Failed to cancel order. Please try again.", 500
 
 
 def update_order_status_by_restaurant(
@@ -267,6 +275,7 @@ def update_order_status_by_restaurant(
         order.updated_at = utcnow()
         db.session.commit()
         return order, None, 200
-    except Exception as exc:
+    except Exception:
         db.session.rollback()
-        return None, f"Failed to update order status: {str(exc)}", 500
+        current_app.logger.exception("Failed to update order status")
+        return None, "Failed to update order status. Please try again.", 500
