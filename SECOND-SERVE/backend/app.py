@@ -16,6 +16,29 @@ from routes import (
 )
 
 
+def _ensure_default_categories() -> None:
+    """Ensure core food categories exist on a fresh database so restaurants can list food."""
+    from sqlalchemy.exc import IntegrityError
+    from models import Category
+
+    defaults = [
+        ("Bakery & Pastries", "bakery-pastries", "Fresh breads, croissants, buns and rolls from local bakeries.", "croissant"),
+        ("Meals & Thalis", "meals-thalis", "Hearty lunch and dinner boxes prepared fresh the same day.", "utensils"),
+        ("Café & Sandwiches", "cafe-sandwiches", "Artisan sandwiches, paninis, focaccia and café bites.", "coffee"),
+        ("Desserts & Sweets", "desserts-sweets", "Brownies, cakes, tarts and mithai packed safely for pickup.", "cake"),
+        ("Healthy Bowls", "healthy-bowls", "Nutritious salads, grain bowls and millet meals.", "salad"),
+        ("Snacks & Savouries", "snacks-savouries", "Puffs, samosas, quiches and evening tea-time savouries.", "flame"),
+        ("Surprise Bags", "surprise-bags", "Curated chef-selected surplus bags with great value.", "gift"),
+    ]
+    for name, slug, desc, icon in defaults:
+        if not Category.query.filter_by(slug=slug).first():
+            db.session.add(Category(name=name, slug=slug, description=desc, icon=icon))
+            try:
+                db.session.commit()
+            except IntegrityError:
+                db.session.rollback()
+
+
 def create_app(config_class=Config) -> Flask:
     app = Flask(__name__)
     app.config.from_object(config_class)
@@ -73,6 +96,8 @@ def create_app(config_class=Config) -> Flask:
 
     with app.app_context():
         db.create_all()
+        if not app.config.get("TESTING"):
+            _ensure_default_categories()
 
     return app
 
